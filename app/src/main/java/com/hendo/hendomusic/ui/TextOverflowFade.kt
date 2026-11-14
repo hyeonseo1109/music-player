@@ -10,9 +10,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** Keeps a single-line title readable while softly hiding only the overflowing end. */
-fun Modifier.fadeAtEnd(width: Dp = 22.dp): Modifier =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+/** Softly hides the clipped end only after Text reports real visual overflow. */
+fun Modifier.fadeAtEnd(enabled: Boolean, width: Dp = 22.dp): Modifier {
+    if (!enabled) return this
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
             val fadeWidth = width.toPx().coerceAtMost(size.width)
@@ -25,3 +26,4 @@ fun Modifier.fadeAtEnd(width: Dp = 22.dp): Modifier =
                 blendMode = BlendMode.DstIn,
             )
         }
+}

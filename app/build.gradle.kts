@@ -5,6 +5,17 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val uploadStoreFile = providers.environmentVariable("HENDO_UPLOAD_STORE_FILE").orNull
+val uploadStorePassword = providers.environmentVariable("HENDO_UPLOAD_STORE_PASSWORD").orNull
+val uploadKeyAlias = providers.environmentVariable("HENDO_UPLOAD_KEY_ALIAS").orNull
+val uploadKeyPassword = providers.environmentVariable("HENDO_UPLOAD_KEY_PASSWORD").orNull
+val uploadSigningReady = listOf(
+    uploadStoreFile,
+    uploadStorePassword,
+    uploadKeyAlias,
+    uploadKeyPassword,
+).all { !it.isNullOrBlank() }
+
 android {
     namespace = "com.hendo.hendomusic"
     compileSdk = 36
@@ -14,8 +25,8 @@ android {
         applicationId = "com.hendo.hendomusic"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         buildConfigField("String", "SUPABASE_URL", "\"${providers.gradleProperty("SUPABASE_URL").orNull ?: ""}\"")
@@ -26,7 +37,20 @@ android {
         compose = true
         buildConfig = true
     }
+    signingConfigs {
+        if (uploadSigningReady) {
+            create("upload") {
+                storeFile = file(requireNotNull(uploadStoreFile))
+                storePassword = uploadStorePassword
+                keyAlias = uploadKeyAlias
+                keyPassword = uploadKeyPassword
+            }
+        }
+    }
     buildTypes {
+        getByName("release") {
+            signingConfigs.findByName("upload")?.let { signingConfig = it }
+        }
         create("qa") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".qa"

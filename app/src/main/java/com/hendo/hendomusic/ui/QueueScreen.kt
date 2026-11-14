@@ -130,6 +130,7 @@ fun ReorderableQueueScreen(
             LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 72.dp)) {
                 itemsIndexed(localQueue, key = { _, item -> item.mediaId }) { _, item ->
                     val dragging = draggedId == item.mediaId
+                    var titleOverflows by remember(item.mediaId, item.mediaMetadata.title) { mutableStateOf(false) }
                     val scale by animateFloatAsState(if (dragging) 1.025f else 1f, tween(30), label = "queueScale")
                     val elevation by animateDpAsState(if (dragging) 10.dp else 0.dp, tween(30), label = "queueElevation")
                     val dismissState = rememberSwipeToDismissBoxState(
@@ -196,9 +197,10 @@ fun ReorderableQueueScreen(
                                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                         Text(
                                             item.mediaMetadata.title?.toString().orEmpty(),
-                                            Modifier.fadeAtEnd(),
+                                            Modifier.fadeAtEnd(titleOverflows),
                                             maxLines = 1,
                                             overflow = TextOverflow.Clip,
+                                            onTextLayout = { titleOverflows = it.hasVisualOverflow },
                                         )
                                         Text(item.mediaMetadata.artist?.toString().orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                     }
