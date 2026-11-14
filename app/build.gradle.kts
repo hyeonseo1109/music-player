@@ -5,10 +5,10 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val uploadStoreFile = providers.environmentVariable("HENDO_UPLOAD_STORE_FILE").orNull
-val uploadStorePassword = providers.environmentVariable("HENDO_UPLOAD_STORE_PASSWORD").orNull
-val uploadKeyAlias = providers.environmentVariable("HENDO_UPLOAD_KEY_ALIAS").orNull
-val uploadKeyPassword = providers.environmentVariable("HENDO_UPLOAD_KEY_PASSWORD").orNull
+val uploadStoreFile = providers.environmentVariable("HENMUSIC_UPLOAD_STORE_FILE").orNull
+val uploadStorePassword = providers.environmentVariable("HENMUSIC_UPLOAD_STORE_PASSWORD").orNull
+val uploadKeyAlias = providers.environmentVariable("HENMUSIC_UPLOAD_KEY_ALIAS").orNull
+val uploadKeyPassword = providers.environmentVariable("HENMUSIC_UPLOAD_KEY_PASSWORD").orNull
 val uploadSigningReady = listOf(
     uploadStoreFile,
     uploadStorePassword,
