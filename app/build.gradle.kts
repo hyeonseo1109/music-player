@@ -50,6 +50,14 @@ android {
     buildTypes {
         getByName("release") {
             signingConfigs.findByName("upload")?.let { signingConfig = it }
+            // Google Play measures whether production DEX code was processed by R8.
+            // Keep release-only optimization enabled while leaving debug/QA builds readable.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
         create("qa") {
             initWith(getByName("debug"))
