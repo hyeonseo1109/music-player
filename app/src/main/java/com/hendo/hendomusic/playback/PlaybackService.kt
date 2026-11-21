@@ -60,6 +60,12 @@ import java.io.FileInputStream
 import java.io.InputStream
 import kotlin.math.min
 
+internal fun shouldPublishPlaybackNotification(
+    playbackStarted: Boolean,
+    closeRequested: Boolean,
+    hasCurrentItem: Boolean,
+): Boolean = playbackStarted && !closeRequested && hasCurrentItem
+
 @UnstableApi
 class PlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
@@ -75,6 +81,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
     private var closeRequested = false
+    private var playbackStartedInService = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val dao by lazy { (application as LuminaraApplication).container.database.dao() }
     private val preferences by lazy { (application as LuminaraApplication).container.preferences }
@@ -96,7 +103,9 @@ class PlaybackService : MediaSessionService() {
      * callbacks below perform immediate refreshes for pause, seek and track changes. */
     private val notificationProgressTicker = object : Runnable {
         override fun run() {
-            if (!closeRequested && ::player.isInitialized && player.isPlaying) notificationProvider.refresh(session)
+            if (::player.isInitialized && player.isPlaying && canPublishPlaybackNotification()) {
+                notificationProvider.refresh(session)
+            }
             if (!closeRequested) handler.postDelayed(this, 1_000L)
         }
     }
@@ -144,7 +153,10 @@ class PlaybackService : MediaSessionService() {
                 loopRange?.let { range -> if (newPosition.positionMs < range.startMs || newPosition.positionMs > range.endMs) clearLoop() }
             }
             override fun onEvents(player: Player, events: Player.Events) {
-                if (closeRequested && player.mediaItemCount > 0) {
+                if (player.playWhenReady && player.currentMediaItem != null) {
+                    playbackStartedInService = true
+                }
+                if (closeRequested && player.playWhenReady && player.currentMediaItem != null) {
                     // A MediaController binding can keep this service instance alive after the
                     // explicit X action. A later play request must revive notification updates.
                     closeRequested = false
@@ -168,7 +180,10 @@ class PlaybackService : MediaSessionService() {
                         Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
                         Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED,
                         Player.EVENT_POSITION_DISCONTINUITY,
-                    )) handler.post { if (!closeRequested) notificationProvider.refresh(session) }
+                    )) handler.post {
+                    if (canPublishPlaybackNotification()) notificationProvider.refresh(session)
+                    else notificationProvider.cancelVisibleCard()
+                }
                 if (events.containsAny(
                         Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
                         Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_MEDIA_METADATA_CHANGED,
@@ -191,6 +206,21 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
 
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        if (canPublishPlaybackNotification()) {
+            super.onUpdateNotification(session, startInForegroundRequired)
+        } else {
+            notificationProvider.cancelVisibleCard()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
+    }
+
+    private fun canPublishPlaybackNotification(): Boolean = shouldPublishPlaybackNotification(
+        playbackStarted = playbackStartedInService,
+        closeRequested = closeRequested,
+        hasCurrentItem = ::player.isInitialized && player.currentMediaItem != null,
+    )
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CLOSE_PLAYBACK) {
             closePlayback()
@@ -207,6 +237,7 @@ class PlaybackService : MediaSessionService() {
         if (closeRequested) return
         Log.d("PlaybackService", "Explicit notification close requested")
         closeRequested = true
+        playbackStartedInService = false
         handler.removeCallbacks(notificationProgressTicker)
         notificationProvider.dismiss()
         ambientOverlay.hide()
@@ -711,6 +742,10 @@ private class HendoNotificationProvider(private val appContext: android.content.
 
     fun resumeUpdates() {
         dismissed = false
+    }
+
+    fun cancelVisibleCard() {
+        appContext.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
     }
 
     fun dismiss() {
