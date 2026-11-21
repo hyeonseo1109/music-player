@@ -34,6 +34,8 @@ data class AppSettings(
     val openPlayerOnPlay: Boolean = true,
     val ambientLightEnabled: Boolean = false,
     val recentSortAscending: Boolean = false,
+    val albumAddedAscending: Boolean = true,
+    val favoriteAddedAscending: Boolean = true,
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -61,6 +63,8 @@ class PreferencesRepository(private val context: Context) {
         val openPlayerOnPlay = booleanPreferencesKey("open_player_on_play")
         val ambientLightEnabled = booleanPreferencesKey("ambient_light_enabled")
         val recentSortAscending = booleanPreferencesKey("recent_sort_ascending")
+        val albumAddedAscending = booleanPreferencesKey("album_added_ascending")
+        val favoriteAddedAscending = booleanPreferencesKey("favorite_added_ascending")
     }
     val settings = context.dataStore.data.map { p ->
         AppSettings(
@@ -75,6 +79,8 @@ class PreferencesRepository(private val context: Context) {
             p[Keys.openPlayerOnPlay] ?: true,
             p[Keys.ambientLightEnabled] ?: false,
             p[Keys.recentSortAscending] ?: false,
+            p[Keys.albumAddedAscending] ?: true,
+            p[Keys.favoriteAddedAscending] ?: true,
         )
     }
     suspend fun completeOnboarding() = context.dataStore.edit { it[Keys.onboarding] = true }
@@ -97,6 +103,8 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setOpenPlayerOnPlay(value: Boolean) = context.dataStore.edit { it[Keys.openPlayerOnPlay] = value }
     suspend fun setAmbientLightEnabled(value: Boolean) = context.dataStore.edit { it[Keys.ambientLightEnabled] = value }
     suspend fun setRecentSortAscending(value: Boolean) = context.dataStore.edit { it[Keys.recentSortAscending] = value }
+    suspend fun setAlbumAddedAscending(value: Boolean) = context.dataStore.edit { it[Keys.albumAddedAscending] = value }
+    suspend fun setFavoriteAddedAscending(value: Boolean) = context.dataStore.edit { it[Keys.favoriteAddedAscending] = value }
     suspend fun setOverlayPosition(x: Int, y: Int) = context.dataStore.edit { it[Keys.x] = x; it[Keys.y] = y }
     suspend fun addTree(uri: String) = context.dataStore.edit { it[Keys.trees] = (it[Keys.trees] ?: emptySet()) + uri }
 }

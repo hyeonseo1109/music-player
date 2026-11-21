@@ -218,6 +218,7 @@ fun LuminaraApp(
                 val id = back.arguments?.getString("albumId")?.toLongOrNull()
                 val album = ui.albums.firstOrNull { it.id == id }
                 val tracks by remember(id) { if (id == null) kotlinx.coroutines.flow.flowOf(emptyList()) else viewModel.observeAlbumTracks(id) }.collectAsStateWithLifecycle(emptyList())
+                val displayedTracks = if (ui.settings.albumAddedAscending) tracks else tracks.asReversed()
                 val localTracks = remember { mutableStateListOf<TrackEntity>() }
                 var selectedIds by remember(id) { mutableStateOf<Set<String>>(emptySet()) }
                 var menuTrack by remember(id) { mutableStateOf<TrackEntity?>(null) }
@@ -227,16 +228,16 @@ fun LuminaraApp(
                 val haptics = LocalHapticFeedback.current
                 val albumTrackListState = rememberLazyListState()
                 val albumTrackDragScope = rememberCoroutineScope()
-                LaunchedEffect(tracks, draggedTrackId, pendingTrackOrder) {
+                LaunchedEffect(displayedTracks, draggedTrackId, pendingTrackOrder) {
                     if (draggedTrackId != null) return@LaunchedEffect
-                    val databaseOrder = tracks.map { it.id }
+                    val databaseOrder = displayedTracks.map { it.id }
                     val pending = pendingTrackOrder
                     if (pending != null) {
                         // Do not let the pre-write Room emission snap a completed drag back.
                         if (databaseOrder == pending) pendingTrackOrder = null else return@LaunchedEffect
                     }
-                    if (localTracks.map { it.id } != databaseOrder || localTracks != tracks) {
-                        localTracks.clear(); localTracks.addAll(tracks)
+                    if (localTracks.map { it.id } != databaseOrder || localTracks != displayedTracks) {
+                        localTracks.clear(); localTracks.addAll(displayedTracks)
                     }
                 }
                 fun finishTrackDrag() {
@@ -245,9 +246,10 @@ fun LuminaraApp(
                     // Compose cancel the original pointer input instead of calling onDragEnd.
                     // A cancel after a real reorder is still a completed user drop, so persist
                     // it exactly like the normal end path. A cancel without movement is a no-op.
-                    if (order != tracks.map { it.id }) {
+                    if (order != displayedTracks.map { it.id }) {
                         pendingTrackOrder = order
-                        id?.let { viewModel.reorderAlbumTracks(it, order) }
+                        val storedOrder = if (ui.settings.albumAddedAscending) order else order.asReversed()
+                        id?.let { viewModel.reorderAlbumTracks(it, storedOrder) }
                     }
                     draggedTrackId = null
                     dragOffset = 0f
@@ -420,10 +422,9 @@ fun LuminaraApp(
                 val kind = back.arguments?.getString("kind")
                 val name = if (kind == "favorites") "좋아요한 곡" else "많이 들은 곡"
                 val specialTracks = if (kind == "favorites") {
-                    ui.tracks.filter { it.isFavorite }
-                        .sortedWith(compareBy<TrackEntity> { it.favoriteOrder ?: Int.MAX_VALUE }.thenBy { it.updatedAt })
+                    sortFavoriteTracks(ui.tracks.filter { it.isFavorite }, ui.settings.favoriteAddedAscending)
                 } else ui.tracks.filter { it.playCount > 0 }.sortedWith(compareByDescending<TrackEntity> { it.playCount }.thenBy { it.title.lowercase() })
-                SpecialAlbumTracksScreen(name, specialTracks, viewModel, nav, requestDelete, { if (ui.settings.openPlayerOnPlay) nav.navigate("player") }, ::openAlbumPicker) { nav.popBackStack() }
+                SpecialAlbumTracksScreen(name, specialTracks, ui.settings.favoriteAddedAscending, viewModel, nav, requestDelete, { if (ui.settings.openPlayerOnPlay) nav.navigate("player") }, ::openAlbumPicker) { nav.popBackStack() }
             }
             composable("settings") { SettingsScreen(ui, viewModel, requestMediaPermission, requestOverlay, chooseTree, choosePlaylist, exportPlaylist, onFloatingChanged) }
             composable("albumPicker") { AlbumPickerScreen(ui.albums, viewModel, albumPickerTracks, { albumPickerTracks = emptyList(); nav.popBackStack() }) { album -> albumPickerTracks.forEach { viewModel.addToAlbum(album.id, it.id) }; albumPickerTracks = emptyList(); nav.popBackStack() } }
@@ -699,7 +700,11 @@ private fun sortLabel(sort: String) = when(sort) { "RECENT" -> "최근 추가"; 
     Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Default.GraphicEq, null, Modifier.size(64.dp), MaterialTheme.colorScheme.primary); Text("음악이 아직 없습니다", style = MaterialTheme.typography.titleLarge); Text("권한을 허용한 뒤 라이브러리를 검색하세요."); Button(scan) { Text("음악 검색") } }
 }
 
-@Composable private fun SpecialAlbumTracksScreen(name: String, tracks: List<TrackEntity>, viewModel: MainViewModel, nav: NavHostController, requestDelete: (TrackEntity) -> Unit, openPlayer: () -> Unit, openAlbumPicker: (List<TrackEntity>) -> Unit, back: () -> Unit) {
+internal fun sortFavoriteTracks(tracks: List<TrackEntity>, ascending: Boolean): List<TrackEntity> =
+    if (ascending) tracks.sortedWith(compareBy<TrackEntity> { it.favoriteOrder ?: Int.MAX_VALUE }.thenBy { it.updatedAt })
+    else tracks.sortedWith(compareByDescending<TrackEntity> { it.favoriteOrder ?: -1 }.thenByDescending { it.updatedAt })
+
+@Composable private fun SpecialAlbumTracksScreen(name: String, tracks: List<TrackEntity>, favoriteAddedAscending: Boolean, viewModel: MainViewModel, nav: NavHostController, requestDelete: (TrackEntity) -> Unit, openPlayer: () -> Unit, openAlbumPicker: (List<TrackEntity>) -> Unit, back: () -> Unit) {
     var selectedIds by remember(name) { mutableStateOf<Set<String>>(emptySet()) }
     var menuTrack by remember(name) { mutableStateOf<TrackEntity?>(null) }
     val localTracks = remember(name) { mutableStateListOf<TrackEntity>() }
@@ -748,7 +753,8 @@ private fun sortLabel(sort: String) = when(sort) { "RECENT" -> "최근 추가"; 
                             },
                             onDragCancel = { draggedId = null; dragY = 0f },
                             onDragEnd = {
-                                viewModel.reorderFavorites(localTracks.map { it.id })
+                                val displayedOrder = localTracks.map { it.id }
+                                viewModel.reorderFavorites(if (favoriteAddedAscending) displayedOrder else displayedOrder.asReversed())
                                 draggedId = null; dragY = 0f
                             },
                         )
@@ -1135,6 +1141,16 @@ private fun sortLabel(sort: String) = when(sort) { "RECENT" -> "최근 추가"; 
             Section("최신 추가순 정렬")
             Choice("최신 곡 먼저", !ui.settings.recentSortAscending) { vm.setRecentSortAscending(false) }
             Choice("오래된 곡 먼저", ui.settings.recentSortAscending) { vm.setRecentSortAscending(true) }
+        }
+        item {
+            Section("내 앨범 곡 추가순")
+            Choice("최근 추가한 곡 먼저", !ui.settings.albumAddedAscending) { vm.setAlbumAddedAscending(false) }
+            Choice("먼저 추가한 곡 먼저", ui.settings.albumAddedAscending) { vm.setAlbumAddedAscending(true) }
+        }
+        item {
+            Section("좋아요 곡 추가순")
+            Choice("최근 좋아요한 곡 먼저", !ui.settings.favoriteAddedAscending) { vm.setFavoriteAddedAscending(false) }
+            Choice("먼저 좋아요한 곡 먼저", ui.settings.favoriteAddedAscending) { vm.setFavoriteAddedAscending(true) }
         }
         item { Section("재생"); SwitchLine("음악 재생 시 상세화면 자동 열기", ui.settings.openPlayerOnPlay, vm::setOpenPlayerOnPlay); SwitchLine("앨범커버 모드 가사 미리보기", ui.settings.coverLyricsPreview, vm::setCoverLyricsPreview); SwitchLine("많이 들은 곡 기록", ui.settings.trackListening, vm::setTrackListening) }
         item { Section("화면"); SwitchLine("앱을 보는 동안 화면 켜기", ui.settings.keepScreenOn, vm::setKeepScreenOn) }

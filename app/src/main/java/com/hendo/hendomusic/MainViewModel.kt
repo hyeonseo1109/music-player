@@ -149,6 +149,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setOpenPlayerOnPlay(value: Boolean) = viewModelScope.launch { container.preferences.setOpenPlayerOnPlay(value) }
     fun setAmbientLightEnabled(value: Boolean) = viewModelScope.launch { container.preferences.setAmbientLightEnabled(value) }
     fun setRecentSortAscending(value: Boolean) = viewModelScope.launch { container.preferences.setRecentSortAscending(value) }
+    fun setAlbumAddedAscending(value: Boolean) = viewModelScope.launch { container.preferences.setAlbumAddedAscending(value) }
+    fun setFavoriteAddedAscending(value: Boolean) = viewModelScope.launch { container.preferences.setFavoriteAddedAscending(value) }
     fun setLastMainTab(value: String) = viewModelScope.launch { container.preferences.setLastMainTab(value) }
     fun setAlbumGridMode(value: Boolean) = viewModelScope.launch { container.preferences.setAlbumGridMode(value) }
     fun setAlbumGridColumns(value: Int) = viewModelScope.launch { container.preferences.setAlbumGridColumns(value) }
