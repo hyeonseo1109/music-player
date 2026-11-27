@@ -22,11 +22,11 @@ android {
     testBuildType = "qa"
 
     defaultConfig {
-        applicationId = "com.hendo.music"
+        applicationId = "com.hendo"
         minSdk = 29
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.10.0"
+        versionCode = 11
+        versionName = "0.10.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         buildConfigField("String", "SUPABASE_URL", "\"${providers.gradleProperty("SUPABASE_URL").orNull ?: ""}\"")
@@ -48,7 +48,11 @@ android {
         }
     }
     buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".hendomusic"
+        }
         getByName("release") {
+            applicationIdSuffix = ".music"
             signingConfigs.findByName("upload")?.let { signingConfig = it }
             // Google Play measures whether production DEX code was processed by R8.
             // Keep release-only optimization enabled while leaving debug/QA builds readable.
@@ -61,7 +65,7 @@ android {
         }
         create("qa") {
             initWith(getByName("debug"))
-            applicationIdSuffix = ".qa"
+            applicationIdSuffix = ".music.qa"
             versionNameSuffix = "-qa"
             matchingFallbacks += listOf("debug")
         }
