@@ -33,9 +33,8 @@ data class AppSettings(
     val playbackRepeatMode: Int = 0,
     val openPlayerOnPlay: Boolean = true,
     val ambientLightEnabled: Boolean = false,
-    val recentSortAscending: Boolean = false,
-    val albumAddedAscending: Boolean = true,
-    val favoriteAddedAscending: Boolean = true,
+    /** UI wording: ascending = newest addition first, descending = existing item first. */
+    val latestSortAscending: Boolean = true,
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -62,9 +61,9 @@ class PreferencesRepository(private val context: Context) {
         val playbackRepeatMode = intPreferencesKey("playback_repeat_mode")
         val openPlayerOnPlay = booleanPreferencesKey("open_player_on_play")
         val ambientLightEnabled = booleanPreferencesKey("ambient_light_enabled")
+        val latestSortAscending = booleanPreferencesKey("latest_sort_ascending")
+        // Legacy keys are read only to preserve the user's previous recent-sort choice.
         val recentSortAscending = booleanPreferencesKey("recent_sort_ascending")
-        val albumAddedAscending = booleanPreferencesKey("album_added_ascending")
-        val favoriteAddedAscending = booleanPreferencesKey("favorite_added_ascending")
     }
     val settings = context.dataStore.data.map { p ->
         AppSettings(
@@ -78,9 +77,7 @@ class PreferencesRepository(private val context: Context) {
             (p[Keys.playbackRepeatMode] ?: 0).takeIf { it in 0..2 } ?: 0,
             p[Keys.openPlayerOnPlay] ?: true,
             p[Keys.ambientLightEnabled] ?: false,
-            p[Keys.recentSortAscending] ?: false,
-            p[Keys.albumAddedAscending] ?: true,
-            p[Keys.favoriteAddedAscending] ?: true,
+            p[Keys.latestSortAscending] ?: !(p[Keys.recentSortAscending] ?: false),
         )
     }
     suspend fun completeOnboarding() = context.dataStore.edit { it[Keys.onboarding] = true }
@@ -102,9 +99,7 @@ class PreferencesRepository(private val context: Context) {
     }
     suspend fun setOpenPlayerOnPlay(value: Boolean) = context.dataStore.edit { it[Keys.openPlayerOnPlay] = value }
     suspend fun setAmbientLightEnabled(value: Boolean) = context.dataStore.edit { it[Keys.ambientLightEnabled] = value }
-    suspend fun setRecentSortAscending(value: Boolean) = context.dataStore.edit { it[Keys.recentSortAscending] = value }
-    suspend fun setAlbumAddedAscending(value: Boolean) = context.dataStore.edit { it[Keys.albumAddedAscending] = value }
-    suspend fun setFavoriteAddedAscending(value: Boolean) = context.dataStore.edit { it[Keys.favoriteAddedAscending] = value }
+    suspend fun setLatestSortAscending(value: Boolean) = context.dataStore.edit { it[Keys.latestSortAscending] = value }
     suspend fun setOverlayPosition(x: Int, y: Int) = context.dataStore.edit { it[Keys.x] = x; it[Keys.y] = y }
     suspend fun addTree(uri: String) = context.dataStore.edit { it[Keys.trees] = (it[Keys.trees] ?: emptySet()) + uri }
 }

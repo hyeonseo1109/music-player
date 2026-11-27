@@ -8,8 +8,8 @@ class RecentSortDirectionTest {
     @Test fun `recent direction supports newest and oldest first`() {
         val tracks = listOf(track("middle", 20), track("oldest", 10), track("newest", 30))
 
-        assertEquals(listOf("newest", "middle", "oldest"), sortByDateAdded(tracks, false).map { it.id })
-        assertEquals(listOf("oldest", "middle", "newest"), sortByDateAdded(tracks, true).map { it.id })
+        assertEquals(listOf("newest", "middle", "oldest"), sortByDateAdded(tracks, true).map { it.id })
+        assertEquals(listOf("oldest", "middle", "newest"), sortByDateAdded(tracks, false).map { it.id })
     }
 
     private fun track(id: String, added: Long) = TrackEntity(

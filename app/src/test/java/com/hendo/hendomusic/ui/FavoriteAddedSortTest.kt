@@ -28,7 +28,7 @@ class FavoriteAddedSortTest {
     fun favoriteOrderCanBeShownInEitherDirection() {
         val tracks = listOf(track("middle", 2), track("first", 1), track("latest", 3))
 
-        assertEquals(listOf("first", "middle", "latest"), sortFavoriteTracks(tracks, true).map { it.id })
-        assertEquals(listOf("latest", "middle", "first"), sortFavoriteTracks(tracks, false).map { it.id })
+        assertEquals(listOf("latest", "middle", "first"), sortFavoriteTracks(tracks, true).map { it.id })
+        assertEquals(listOf("first", "middle", "latest"), sortFavoriteTracks(tracks, false).map { it.id })
     }
 }
