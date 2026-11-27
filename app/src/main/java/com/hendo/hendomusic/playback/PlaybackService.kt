@@ -66,6 +66,11 @@ internal fun shouldPublishPlaybackNotification(
     hasCurrentItem: Boolean,
 ): Boolean = playbackStarted && !closeRequested && hasCurrentItem
 
+internal fun shouldShowPauseNotificationAction(
+    playWhenReady: Boolean,
+    playbackState: Int,
+): Boolean = playWhenReady && playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED
+
 @UnstableApi
 class PlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
@@ -103,7 +108,7 @@ class PlaybackService : MediaSessionService() {
      * callbacks below perform immediate refreshes for pause, seek and track changes. */
     private val notificationProgressTicker = object : Runnable {
         override fun run() {
-            if (::player.isInitialized && player.isPlaying && canPublishPlaybackNotification()) {
+            if (::player.isInitialized && player.isPlaybackRequested() && canPublishPlaybackNotification()) {
                 notificationProvider.refresh(session)
             }
             if (!closeRequested) handler.postDelayed(this, 1_000L)
@@ -178,6 +183,7 @@ class PlaybackService : MediaSessionService() {
                     )) scope.launch { persist() }
                 if (events.containsAny(
                         Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED,
                         Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED,
                         Player.EVENT_POSITION_DISCONTINUITY,
                     )) handler.post {
@@ -219,6 +225,11 @@ class PlaybackService : MediaSessionService() {
         playbackStarted = playbackStartedInService,
         closeRequested = closeRequested,
         hasCurrentItem = ::player.isInitialized && player.currentMediaItem != null,
+    )
+
+    private fun Player.isPlaybackRequested(): Boolean = shouldShowPauseNotificationAction(
+        playWhenReady = playWhenReady,
+        playbackState = playbackState,
     )
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -600,6 +611,7 @@ private class HendoNotificationProvider(private val appContext: android.content.
         lastActionFactory = actionFactory
         lastCallback = callback
         val player = session.player
+        val showPauseAction = shouldShowPauseNotificationAction(player.playWhenReady, player.playbackState)
         // Player.mediaMetadata is playlist-level metadata and does not carry a track's
         // favorite bit. The current item's metadata is the source of truth for this card.
         val metadata = player.currentMediaItem?.mediaMetadata ?: player.mediaMetadata
@@ -609,7 +621,7 @@ private class HendoNotificationProvider(private val appContext: android.content.
         }
         val contentIntent = PendingIntent.getActivity(appContext, 2001, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val previous = actionFactory.createMediaAction(session, IconCompat.createWithResource(appContext, android.R.drawable.ic_media_previous), "이전 곡", Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-        val playPause = actionFactory.createMediaAction(session, IconCompat.createWithResource(appContext, if (player.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play), if (player.isPlaying) "일시정지" else "재생", Player.COMMAND_PLAY_PAUSE)
+        val playPause = actionFactory.createMediaAction(session, IconCompat.createWithResource(appContext, if (showPauseAction) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play), if (showPauseAction) "일시정지" else "재생", Player.COMMAND_PLAY_PAUSE)
         val next = actionFactory.createMediaAction(session, IconCompat.createWithResource(appContext, android.R.drawable.ic_media_next), "다음 곡", Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
         val favorite = actionFactory.createCustomAction(session, IconCompat.createWithResource(appContext, android.R.drawable.btn_star_big_on), "좋아요", PlaybackService.COMMAND_TOGGLE_FAVORITE, android.os.Bundle.EMPTY)
         val close = PendingIntent.getService(
@@ -624,7 +636,7 @@ private class HendoNotificationProvider(private val appContext: android.content.
         val nightMode = appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val primaryColor = if (nightMode) Color.WHITE else Color.rgb(28, 28, 30)
         val secondaryColor = if (nightMode) Color.argb(220, 255, 255, 255) else Color.rgb(78, 78, 82)
-        Log.d("HendoNotification", "render position=${player.currentPosition} duration=$duration playing=${player.isPlaying} favorite=$favoriteOn")
+        Log.d("HendoNotification", "render position=${player.currentPosition} duration=$duration requested=$showPauseAction playing=${player.isPlaying} favorite=$favoriteOn")
         val views = RemoteViews(appContext.packageName, com.hendo.hendomusic.R.layout.notification_hendo_player).apply {
             setTextViewText(com.hendo.hendomusic.R.id.notification_title, metadata.title ?: "HendoMusic")
             setTextViewText(com.hendo.hendomusic.R.id.notification_artist, metadata.artist ?: "알 수 없는 아티스트")
@@ -635,7 +647,7 @@ private class HendoNotificationProvider(private val appContext: android.content.
             setTextViewText(com.hendo.hendomusic.R.id.notification_duration, formatNotificationTime(duration))
             setTextColor(com.hendo.hendomusic.R.id.notification_elapsed, secondaryColor)
             setTextColor(com.hendo.hendomusic.R.id.notification_duration, secondaryColor)
-            setImageViewResource(com.hendo.hendomusic.R.id.notification_play_pause, if (player.isPlaying) com.hendo.hendomusic.R.drawable.ic_notification_pause else com.hendo.hendomusic.R.drawable.ic_notification_play)
+            setImageViewResource(com.hendo.hendomusic.R.id.notification_play_pause, if (showPauseAction) com.hendo.hendomusic.R.drawable.ic_notification_pause else com.hendo.hendomusic.R.drawable.ic_notification_play)
             setImageViewResource(com.hendo.hendomusic.R.id.notification_favorite, if (favoriteOn) com.hendo.hendomusic.R.drawable.ic_notification_heart else com.hendo.hendomusic.R.drawable.ic_notification_heart_outline)
             listOf(
                 com.hendo.hendomusic.R.id.notification_previous,
@@ -662,7 +674,7 @@ private class HendoNotificationProvider(private val appContext: android.content.
             setTextViewText(com.hendo.hendomusic.R.id.notification_compact_artist, metadata.artist ?: "알 수 없는 아티스트")
             setTextColor(com.hendo.hendomusic.R.id.notification_compact_title, primaryColor)
             setTextColor(com.hendo.hendomusic.R.id.notification_compact_artist, secondaryColor)
-            setImageViewResource(com.hendo.hendomusic.R.id.notification_compact_play_pause, if (player.isPlaying) com.hendo.hendomusic.R.drawable.ic_notification_pause else com.hendo.hendomusic.R.drawable.ic_notification_play)
+            setImageViewResource(com.hendo.hendomusic.R.id.notification_compact_play_pause, if (showPauseAction) com.hendo.hendomusic.R.drawable.ic_notification_pause else com.hendo.hendomusic.R.drawable.ic_notification_play)
             setInt(com.hendo.hendomusic.R.id.notification_compact_play_pause, "setColorFilter", primaryColor)
             setInt(com.hendo.hendomusic.R.id.notification_compact_next, "setColorFilter", primaryColor)
             setOnClickPendingIntent(com.hendo.hendomusic.R.id.notification_compact_play_pause, playPause.actionIntent)
