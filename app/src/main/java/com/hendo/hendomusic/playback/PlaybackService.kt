@@ -21,6 +21,7 @@ import android.util.LruCache
 import android.view.View
 import android.provider.Settings
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -185,9 +186,15 @@ class PlaybackService : MediaSessionService() {
                         Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
                         Player.EVENT_PLAYBACK_STATE_CHANGED,
                         Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED,
-                        Player.EVENT_POSITION_DISCONTINUITY,
+                        Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_METADATA_CHANGED,
                     )) handler.post {
-                    if (canPublishPlaybackNotification()) notificationProvider.refresh(session)
+                    if (canPublishPlaybackNotification()) {
+                        if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                            notificationProvider.refreshAfterTrackTransition(session)
+                        } else {
+                            notificationProvider.refresh(session)
+                        }
+                    }
                     else notificationProvider.cancelVisibleCard()
                 }
                 if (events.containsAny(
@@ -214,7 +221,21 @@ class PlaybackService : MediaSessionService() {
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         if (canPublishPlaybackNotification()) {
-            super.onUpdateNotification(session, startInForegroundRequired)
+            // Let Media3 create/start the foreground notification once. After the provider is
+            // initialized, publish through our coalesced path only. Calling super for every
+            // player event lets older RemoteViews builds reach SystemUI after a track change
+            // and intermittently overwrite the new song with the previous one.
+            if (!notificationProvider.canRefresh()) {
+                Log.d("HendoNotification", "framework update foreground=$startInForegroundRequired")
+                super.onUpdateNotification(session, startInForegroundRequired)
+            } else {
+                // The first super call already promoted this service and we intentionally
+                // keep the ongoing playback card alive until its X action is used. Calling
+                // startForeground again here feeds another Media3 update back into this
+                // method, flooding SystemUI and delaying a track change. Subsequent changes
+                // therefore update the existing foreground notification exactly once.
+                notificationProvider.refresh(session)
+            }
         } else {
             notificationProvider.cancelVisibleCard()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -578,8 +599,10 @@ class PlaybackService : MediaSessionService() {
 private class HendoNotificationProvider(private val appContext: android.content.Context) : MediaNotification.Provider {
     private var lastMediaButtons: com.google.common.collect.ImmutableList<androidx.media3.session.CommandButton>? = null
     private var lastActionFactory: MediaNotification.ActionFactory? = null
-    private var lastCallback: MediaNotification.Provider.Callback? = null
     private var dismissed = false
+    private var renderGeneration = 0L
+    private var lastPublishElapsedRealtime = 0L
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val artworkScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val artworkRequests = mutableSetOf<String>()
     private val artworkCache = object : LruCache<String, Bitmap>(4 * 1024 * 1024) {
@@ -609,12 +632,12 @@ private class HendoNotificationProvider(private val appContext: android.content.
     ): MediaNotification {
         lastMediaButtons = mediaButtons
         lastActionFactory = actionFactory
-        lastCallback = callback
         val player = session.player
         val showPauseAction = shouldShowPauseNotificationAction(player.playWhenReady, player.playbackState)
-        // Player.mediaMetadata is playlist-level metadata and does not carry a track's
-        // favorite bit. The current item's metadata is the source of truth for this card.
-        val metadata = player.currentMediaItem?.mediaMetadata ?: player.mediaMetadata
+        val currentItem = player.currentMediaItem
+        // Never fall back to Player.mediaMetadata here. During a transition it can still
+        // describe the previous item and leave Samsung SystemUI showing the previous song.
+        val metadata = currentItem?.mediaMetadata ?: MediaMetadata.EMPTY
         val launch = Intent(appContext, com.hendo.hendomusic.MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(com.hendo.hendomusic.MainActivity.EXTRA_OPEN_PLAYER, true)
@@ -636,7 +659,7 @@ private class HendoNotificationProvider(private val appContext: android.content.
         val nightMode = appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val primaryColor = if (nightMode) Color.WHITE else Color.rgb(28, 28, 30)
         val secondaryColor = if (nightMode) Color.argb(220, 255, 255, 255) else Color.rgb(78, 78, 82)
-        Log.d("HendoNotification", "render position=${player.currentPosition} duration=$duration requested=$showPauseAction playing=${player.isPlaying} favorite=$favoriteOn")
+        Log.d("HendoNotification", "render mediaId=${currentItem?.mediaId} title=${metadata.title} position=${player.currentPosition} duration=$duration requested=$showPauseAction playing=${player.isPlaying} favorite=$favoriteOn")
         val views = RemoteViews(appContext.packageName, com.hendo.hendomusic.R.layout.notification_hendo_player).apply {
             setTextViewText(com.hendo.hendomusic.R.id.notification_title, metadata.title ?: "HendoMusic")
             setTextViewText(com.hendo.hendomusic.R.id.notification_artist, metadata.artist ?: "알 수 없는 아티스트")
@@ -739,17 +762,42 @@ private class HendoNotificationProvider(private val appContext: android.content.
 
     /** Ask Media3 to post the rebuilt RemoteViews so its foreground-notification state and
      * Samsung SystemUI stay synchronized with every progress snapshot. */
+    fun canRefresh(): Boolean = lastMediaButtons != null && lastActionFactory != null
+
     fun refresh(session: MediaSession) {
         if (dismissed) return
-        val buttons = lastMediaButtons ?: return
-        val factory = lastActionFactory ?: return
-        val callback = lastCallback ?: return
-        val rendered = createNotification(session, buttons, factory, callback)
-        // Media3's callback does not consistently re-apply custom RemoteViews snapshots on
-        // Samsung SystemUI. Notify the rebuilt snapshot directly as well as informing Media3.
-        appContext.getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, rendered.notification)
-        callback.onNotificationChanged(rendered)
+        val expectedMediaId = session.player.currentMediaItem?.mediaId ?: return
+        val generation = ++renderGeneration
+        val publishDelayMs = (
+            lastPublishElapsedRealtime + MIN_PUBLISH_INTERVAL_MS - SystemClock.elapsedRealtime()
+        ).coerceAtLeast(0L)
+        // Player transitions emit several events in one frame. Build only the newest request
+        // and cap custom RemoteViews posts. Samsung queues rapid custom-notification updates;
+        // without this cap an older song can remain visible while newer snapshots wait.
+        mainHandler.postDelayed({
+            if (!dismissed && generation == renderGeneration &&
+                session.player.currentMediaItem?.mediaId == expectedMediaId
+            ) {
+                val buttons = lastMediaButtons ?: return@postDelayed
+                val factory = lastActionFactory ?: return@postDelayed
+                val rendered = createNotification(session, buttons, factory, NO_OP_CALLBACK)
+                appContext.getSystemService(NotificationManager::class.java)
+                    .notify(NOTIFICATION_ID, rendered.notification)
+                lastPublishElapsedRealtime = SystemClock.elapsedRealtime()
+            }
+        }, publishDelayMs)
+    }
+
+    /** ExoPlayer can publish transition and resolved-metadata events in separate main-loop
+     * turns. Re-check the same current item after they settle, while rejecting stale items. */
+    fun refreshAfterTrackTransition(session: MediaSession) {
+        val expectedMediaId = session.player.currentMediaItem?.mediaId ?: return
+        refresh(session)
+        mainHandler.postDelayed({
+            if (!dismissed && session.player.currentMediaItem?.mediaId == expectedMediaId) {
+                refresh(session)
+            }
+        }, 180L)
     }
 
     fun resumeUpdates() {
@@ -762,9 +810,9 @@ private class HendoNotificationProvider(private val appContext: android.content.
 
     fun dismiss() {
         dismissed = true
+        renderGeneration++
         lastMediaButtons = null
         lastActionFactory = null
-        lastCallback = null
         appContext.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
     }
 
@@ -777,12 +825,16 @@ private class HendoNotificationProvider(private val appContext: android.content.
     override fun handleCustomCommand(session: MediaSession, action: String, extras: android.os.Bundle): Boolean = false
 
     private companion object {
+        val NO_OP_CALLBACK = object : MediaNotification.Provider.Callback {
+            override fun onNotificationChanged(mediaNotification: MediaNotification) = Unit
+        }
         // Channel importance is immutable after creation, so use a new id to move existing
         // installs away from the previous heads-up/high-priority channel.
         // Samsung hides LOW-importance ongoing cards from its lock screen. This silent DEFAULT
         // channel is non-heads-up but remains eligible for the public lock-screen notification.
         const val CHANNEL_ID = "hendo_playback_public_v5"
         const val NOTIFICATION_ID = 1001
+        const val MIN_PUBLISH_INTERVAL_MS = 250L
     }
 
     private fun formatNotificationTime(positionMs: Long): String {
