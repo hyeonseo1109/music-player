@@ -54,6 +54,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 import java.util.Locale
 import java.io.File
@@ -88,7 +90,9 @@ class PlaybackService : MediaSessionService() {
     }
     private var closeRequested = false
     private var playbackStartedInService = false
+    private var restoringSession = true
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val persistMutex = Mutex()
     private val dao by lazy { (application as LuminaraApplication).container.database.dao() }
     private val preferences by lazy { (application as LuminaraApplication).container.preferences }
     private val handler = Handler(Looper.getMainLooper())
@@ -177,7 +181,7 @@ class PlaybackService : MediaSessionService() {
                     // it survives an empty queue, process death, and a later service rebuild.
                     scope.launch { preferences.setPlaybackRepeatMode(player.repeatMode) }
                 }
-                if (events.containsAny(
+                if (!restoringSession && events.containsAny(
                         Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED,
                         Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
                         Player.EVENT_POSITION_DISCONTINUITY,
@@ -210,7 +214,13 @@ class PlaybackService : MediaSessionService() {
                 syncAmbientOverlay()
             }
         }
-        scope.launch { restore() }
+        scope.launch {
+            restore()
+            restoringSession = false
+            // Persist only after every restored player property, including shuffle, is in
+            // place. setMediaItems emits intermediate events with ExoPlayer's default OFF.
+            persist()
+        }
         handler.post(periodicSave)
         handler.post(statsTicker)
         handler.post(notificationProgressTicker)
@@ -413,6 +423,7 @@ class PlaybackService : MediaSessionService() {
     private fun toggleQueueShuffle() {
         val current = player.currentMediaItem ?: run {
             player.shuffleModeEnabled = !player.shuffleModeEnabled
+            scope.launch { persist() }
             return
         }
         val shuffled = !player.shuffleModeEnabled
@@ -427,6 +438,7 @@ class PlaybackService : MediaSessionService() {
         }
         player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime()))
         player.shuffleModeEnabled = shuffled
+        scope.launch { persist() }
     }
 
     /** Applies one drag/drop transaction without rebuilding the playing MediaItem. */
@@ -491,8 +503,8 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private suspend fun persist() {
-        if (!::player.isInitialized) return
+    private suspend fun persist() = persistMutex.withLock {
+        if (!::player.isInitialized || restoringSession) return@withLock
         val items = (0 until player.mediaItemCount).map { index ->
             val item = player.getMediaItemAt(index)
             PlaybackQueueEntity(
